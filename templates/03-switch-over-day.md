@@ -10,9 +10,10 @@ Rehearse all of this first, with a fresh export, and time every step. That inclu
 - [ ] Three people from sales each checked ten records they know well, on the new screens
 - [ ] Everything in [what isn't in the export](02-not-in-the-export.md) is done, or someone accepted that it isn't
 - [ ] Website forms and incoming email can go to a queue or a shared inbox, outside both systems. You tested it with one message. This guide calls it the queue
-- [ ] For every other system that sends new leads or changes, such as phone or marketing, you know where its messages wait while it's paused
+- [ ] For every other system that sends new leads or changes, such as phone or marketing, you know where its messages wait while it's paused, and whether it sends them by itself once you turn it back on. If it does, don't enter them by hand as well
 - [ ] The new CRM keeps a record of what was added, changed, deleted and merged, and when. It includes what forms, email, other systems and automations did. Both ways back need it
 - [ ] You tried way back B in the rehearsal, in a Salesforce sandbox, with a few records of each kind
+- [ ] You tested that one named person can still edit while Salesforce is read-only for everyone else. Both ways back need that
 - [ ] You read your own contract: the end date, the notice period, and how long you can still get data out
 - [ ] Nobody has cancelled Salesforce yet
 - [ ] The next export is allowed. Salesforce's Data Export can run [once every 7 or 29 days](https://help.salesforce.com/s/articleView?id=xcloud.admin_exportdata.htm&type=5), depending on your edition, and has no promised finish time. If the timing doesn't fit, use Data Loader
@@ -24,7 +25,7 @@ Rehearse all of this first, with a fresh export, and time every step. That inclu
 |---|---|---|---|---|
 | 1. Tell everyone to stop working in Salesforce | | | | They confirmed |
 | 2. Send website forms and incoming email to the queue. Don't switch them off, or you lose leads | | | | A test message is in the queue |
-| 3. Make Salesforce read-only for users. Pause automations and other systems that write to it. Write down each thing you paused, and where its messages wait | | | | A test edit is refused |
+| 3. Make Salesforce read-only for users. Pause automations and other systems that write to it. Write down each thing you paused, and where its messages wait | | | | A normal user's edit is refused, and your named person's edit works |
 | 4. Count the records per object in Salesforce. Leave deleted ones out. For Task and Event, [include the archived ones](#count-tasks-and-events-the-right-way) | | | | `record-counts.csv` is saved |
 | 5. Export everything. With Data Loader, use "Export All" for Task and Event | | | | Every file is there. Every zip, if there are several |
 | 6. Store one untouched copy of the export somewhere safe | | | | You opened a file from the copy |
@@ -35,7 +36,7 @@ Rehearse all of this first, with a fresh export, and time every step. That inclu
 | 11. [Compare the landing tables with the final design](#compare-the-landing-tables-with-the-final-design) | | | | No differences, or each one is a decision you wrote down |
 | 12. Back up the new database, and restore that backup once | | | | The restore works |
 | 13. Three people open records they know, on the new screens | | | | They agree |
-| 14. Write down the time. Point forms, email and other systems at the new CRM, and turn on its automations | | | | One test lead arrived |
+| 14. Write down the time. Enter any opt-outs that are waiting. Then point forms, email and other systems at the new CRM, and turn on its automations | | | | One test lead arrived |
 | 15. Enter what's waiting in the queue and in the paused systems, once each | | | | Nothing is waiting, and each message is ticked off |
 | 16. Let people in | | | | |
 
@@ -109,7 +110,7 @@ If step 14 hadn't started, everything new is still in the queue. Skip steps 2, 4
 4. List everything that reached the new CRM since step 14: new leads and emails, changes such as an unsubscribe, the messages you entered in step 15, and what its automations did. Leave out your own tests. For each lead, note if it already got an email, so you don't send it twice.
 5. Copy everything on that list into Salesforce, once each, and tick it off. Do the opt-outs first. Keep Salesforce's automations paused, and let only the person doing this edit. Give each lead an owner by hand, because the automation that does it is still off.
 6. Count the records in Salesforce again, the same way as before. It should be `record-counts.csv` plus the new records on your list. If it isn't, find out why before you go on. If you stopped before the count in step 4 of the day, there's nothing to compare with, so skip this.
-7. Turn on everything you paused in Salesforce in step 3 of the day, using your list. Check each one.
+7. Enter any opt-outs that are waiting. Then turn on everything you paused in Salesforce in step 3 of the day, using your list. Check each one.
 8. Point website forms, email and other systems back at Salesforce. Send one test lead through each, and see it arrive.
 9. Enter what's waiting in the queue and in the paused systems into Salesforce, once each.
 10. Look in the new CRM and the queue once more, and again the next morning. Copy anything that arrived after you made the list or emptied the queue. Some messages are late.
@@ -132,7 +133,7 @@ New work now exists only in the new CRM. It has to go back to Salesforce before 
 10. **Merged records:** do the same merge in Salesforce, and keep the same one. Check that its opt-out is still there.
 11. **Deleted records:** do these last. A person confirms the list before anything is deleted.
 12. Compare. Per object: the count from step 4 of the day, plus new, minus deleted, minus merged. Then opt-outs one by one, links, and open and won amounts per currency.
-13. Turn on everything you paused in Salesforce. Point forms, email and other systems back, and send one test lead through each.
+13. Enter any opt-outs that are waiting. Then turn on everything you paused in Salesforce. Point forms, email and other systems back, and send one test lead through each.
 14. Enter what's waiting in the queue and in the paused systems into Salesforce, once each.
 15. Look in the new CRM and the queue once more, and again the next morning. Copy anything that arrived after you made the list or emptied the queue.
 16. Undo the read-only setting and tell everyone to work in Salesforce again.
