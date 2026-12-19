@@ -34,17 +34,17 @@ It covers how to move. For what to build, see the [custom CRM blueprint](https:/
 
 ## The steps
 
-<img src="assets/steps.jpg" alt="Four steps: export everything from Salesforce, load it into plain tables that keep the Salesforce IDs, check every row and field against the export, and switch only when the check passes" width="100%">
+<img src="assets/steps.jpg" alt="Four steps: export everything from Salesforce, load it into plain tables and check every row and field, move it into your final design and compare again, then switch with a way back" width="100%">
 
 1. **List what isn't data.** Automations, reports, permissions and connected systems. Use [this list](templates/02-not-in-the-export.md). It decides your date, so start here.
 2. **Map the fields.** Who uses each one, and where does it go? Use the [mapping sheet](templates/01-field-mapping.md).
 3. **Export.** Salesforce has two tools of its own, compared below.
 4. **Load into plain tables.** Keep Salesforce's shape at first. If you move and redesign in one step, you can't compare the two sides.
-5. **Check.** Every row, field, link and total. Then have people look at records they know.
+5. **Check.** Every row, field, link and total.
 6. **Decide about the leftovers.** Some rows won't fit. A person decides, and writes it down.
-7. **Repeat** until a rehearsal runs without surprises.
-8. **Switch over** with a [plan for the day and a way back](templates/03-switch-over-day.md).
-9. **Reshape** the tables into your final design, after the check has passed. Compare the totals again when you're done.
+7. **Move the data into your final design,** after the check has passed. This is a second move, so it needs [its own comparison](templates/03-switch-over-day.md#compare-the-landing-tables-with-the-final-design): rows, totals, opt-outs and links. Then have people look at records they know.
+8. **Repeat steps 3 to 7** with a fresh export, until a rehearsal runs without surprises. Rehearse going back too.
+9. **Switch over** with a [plan for the day and two ways back](templates/03-switch-over-day.md): one for before people start, and one for after.
 
 ### Which export tool?
 
@@ -53,7 +53,8 @@ It covers how to move. For what to build, see the [custom CRM blueprint](https:/
 | **What you get** | A zip of CSV files for all the objects you tick | One CSV per object, with the fields you choose |
 | **How often** | [Every 7 or 29 days](https://help.salesforce.com/s/articleView?id=xcloud.admin_exportdata.htm&type=5), depending on your edition | When you want |
 | **How fast** | [No promised time](https://help.salesforce.com/s/articleView?id=000383962&type=1). It can take longer than a week | You run it yourself |
-| **Time to download** | The help page says files are [deleted 48 hours after the email](https://help.salesforce.com/s/articleView?id=xcloud.admin_exportdata.htm&type=5), not counting weekends | Straight to your computer |
+| **Time to download** | The help page says files are [deleted 48 hours after the email](https://help.salesforce.com/s/articleView?id=xcloud.admin_exportdata.htm&type=5), not counting weekends, and [removed as soon as a new export is queued](https://help.salesforce.com/s/articleView?id=000383962&type=1) | Straight to your computer |
+| **Large accounts** | [Several zip files](https://help.salesforce.com/s/articleView?id=000383962&type=1) of about 512 MB each. You need all of them | One file per object |
 | **Recycle Bin** | [Not included](https://help.salesforce.com/s/articleView?id=000383962&type=1) | "Export All" can [include deleted records](https://help.salesforce.com/s/articleView?id=000384460&type=1), marked `IsDeleted` |
 | **Archived activities** | [Included](https://help.salesforce.com/s/articleView?id=000383962&type=1) | [Only with "Export All"](https://help.salesforce.com/s/articleView?id=000385173&type=1), not the normal "Export" |
 | **Formula fields** | [Never included](https://help.salesforce.com/s/articleView?id=xcloud.admin_exportdata.htm&type=5) | Not tested by us |
@@ -133,7 +134,9 @@ Also: 27 notes about rows that were moved but need a look.
 
 ## What the check proves, and what it can't
 
-`check.py` shares no code with `migrate.py`. It reads the export again, with its own list of where each field should be. A mistake would have to be made twice, in the same way, to go unnoticed.
+`check.py` shares no code with `migrate.py`. It reads the export again, with its own list of where each field should be. A mistake in one script doesn't hide in the other.
+
+They do share three things, so a mistake there can fool both: Python's built-in CSV reader, the way they guess a file's encoding, and our reading of Salesforce's documentation.
 
 | It fails when | Example |
 |---|---|
@@ -149,12 +152,15 @@ Also: 27 notes about rows that were moved but need a look.
 
 **What it can't see:**
 
-- **Whether the export was complete.** It can't look inside Salesforce. Count the records per object there, for example with a [`COUNT()` query](https://developer.salesforce.com/docs/atlas.en-us.soql_sosl.meta/soql_sosl/sforce_api_calls_soql_select_count.htm), save them like [`sample-counts.csv`](sample-counts.csv), and use `--counts`. Without it, the check says "NOT CHECKED".
-- **Text that was cut before the export.** It only counts texts that are exactly 255, 1,000 or 32,000 characters long, so you can open them.
+- **Whether the export was complete.** It can't look inside Salesforce. Count the records per object there, for example with a [`COUNT()` query](https://trailhead.salesforce.com/content/learn/modules/database_basics_dotnet/sql_to_soql), save them like [`sample-counts.csv`](sample-counts.csv), and use `--counts`. Without it, the check says "NOT CHECKED".
+- **Old tasks and events that both sides forgot.** Salesforce archives past events and closed tasks after a year. [A normal query leaves them out](https://help.salesforce.com/s/articleView?id=000386329&type=1), and so does [Data Loader's normal "Export"](https://help.salesforce.com/s/articleView?id=000385173&type=1). The two numbers then agree while years of activities are missing. So count Task and Event [with archived and without deleted records](templates/03-switch-over-day.md#count-tasks-and-events-the-right-way). The check warns you if it sees no archived record.
+- **Rows swallowed by a misplaced quote.** Both scripts would read several rows as one long note. The check warns you when a line inside a value starts with something like a Salesforce ID. It misses this if the ID isn't the first column, so use `--counts` as well.
+- **Text that was cut before the export.** It only counts the texts in all columns and files that are exactly 255, 1,000 or 32,000 characters long, so you can open them.
+- **Files it didn't open.** It names everything in the export folder that isn't a CSV file at the top level, such as a second zip.
 - **Files, automations, reports and permissions.** See the [list](templates/02-not-in-the-export.md).
 - **Whether the data was right to begin with.** A wrong phone number is moved faithfully.
 
-A pass means the data arrived. It doesn't mean you're ready to switch.
+A pass means the data arrived. It doesn't mean you're ready to switch. **Read the last lines, and don't rely on the exit code alone.** It's 0 for a pass, even when the text says "NOT FINISHED" (rows wait for a person) or "LOOK FIRST" (something the script can't judge). It's 1 for a fail and 2 if it couldn't check.
 
 ---
 
@@ -162,7 +168,7 @@ A pass means the data arrived. It doesn't mean you're ready to switch.
 
 **Work on a copy, on an encrypted computer.** These files hold your customers' personal data. This repo's `.gitignore` covers CSV, zip and database files to help prevent accidents.
 
-1. Unzip everything into one folder. The script needs these nine files: `User`, `OpportunityStage`, `Account`, `Contact`, `Opportunity`, `Lead`, `OpportunityHistory`, `Task` and `Event`, each ending in `.csv`. If you don't use one, add it with only its header row. If `OpportunityStage` isn't in your export, get it with Data Loader or type it from the stage list in Setup.
+1. Unzip everything into one folder. A large export [comes as several zip files](https://help.salesforce.com/s/articleView?id=000383962&type=1). Download them all before you queue a new export, because that removes the old files. If two zips hold a file with the same name, don't let one replace the other. Join them. The script needs these nine files: `User`, `OpportunityStage`, `Account`, `Contact`, `Opportunity`, `Lead`, `OpportunityHistory`, `Task` and `Event`, each ending in `.csv`. If you don't use one, add it with only its header row. If `OpportunityStage` isn't in your export, get it with Data Loader or type it from the stage list in Setup.
 2. Export **all fields**. Columns without a place of their own, such as every `__c` field, are kept under their Salesforce name in `salesforce_fields`.
 3. Run both scripts:
 
@@ -171,13 +177,14 @@ python3 migrate.py --export path/to/export --out my-rehearsal
 python3 check.py --export path/to/export --new my-rehearsal/crm.db --counts path/to/record-counts.csv
 ```
 
-Add `--currency USD` to both if you use one currency and your files have no `CurrencyIsoCode` column.
+Add `--currency USD` to both if you use one currency and your files have no `CurrencyIsoCode` column. Both scripts stop if any file shows another currency.
 
 Good to know:
 
 - **Don't open and save the files in a spreadsheet first.** It can change IDs, dates and long numbers.
 - **Files for other objects** aren't ignored. Each row goes on the list until you give that object a table, by adding it to `migrate.py`, `check.py` and `postgres/tables.sql`.
-- **You can run it again** with a newer export. Records are updated, not added twice. Anything people changed in `crm.db` in between is overwritten. If a record has since disappeared from Salesforce, the check fails until you decide. For the real day, start with an empty database.
+- **You can run `migrate.py` again** with a newer export. Records in `crm.db` are updated, not added twice. Anything people changed in `crm.db` in between is overwritten, so don't work in it. If a record has since disappeared from Salesforce, the check fails until you decide. PostgreSQL is different: [it only accepts a load into empty tables](#load-it-into-postgresql).
+- **Two files whose names differ only in capitals,** such as `Account.csv` and `account.csv`, stop both scripts. Keep one, or join them.
 - **Dates must be clear.** `2026-03-04` is read. `3/4/2026` goes on the list, because it could be March or April.
 - **Very large exports:** we tried 400,000 rows. It took a few minutes and up to 1.7 GB of memory.
 
@@ -185,14 +192,16 @@ Good to know:
 
 | Detail | What Salesforce says | What the script does |
 |---|---|---|
-| **Record IDs** | [15 characters where capitals matter, or 18 that are safe to compare](https://developer.salesforce.com/docs/platform/object-reference/guide/field-types.html) | Accepts both, stores 18, and refuses damaged ones |
-| **Dates and times** | Times are [always sent in UTC](https://developer.salesforce.com/docs/platform/object-reference/guide/primitive-data-types.html). Plain dates have no time zone | Keeps times in UTC. Never shifts a plain date |
-| **Custom fields** | Their names [end in `__c`](https://developer.salesforce.com/docs/platform/object-reference/guide/custom-fields.html) | Keeps every one that's filled in |
-| **Multi-select lists** | [One text with semicolons](https://developer.salesforce.com/docs/platform/object-reference/guide/field-types.html) | Keeps the text. You split it later |
+| **Record IDs** | [15 characters where capitals matter, or 18 that are safe to compare](https://help.salesforce.com/s/articleView?id=000385066&type=1) | Accepts both, stores 18, and refuses damaged ones |
+| **Dates and times** | Times are [stored and exported in UTC](https://help.salesforce.com/s/articleView?id=000233174&type=1). Screens show your own time zone | Keeps times in UTC. Never shifts a plain date |
+| **Custom fields** | Their names [end in `__c`](https://trailhead.salesforce.com/content/learn/modules/apex_database/apex_database_sobjects) | Keeps every one that's filled in |
+| **Multi-select lists** | Import files have [semicolons between the values](https://help.salesforce.com/s/articleView?id=sf.notes_on_importing_data.htm&type=5). We expect the same in an export | Keeps the text. You split it later |
 | **Owners who left** | Users are [deactivated, not deleted](https://help.salesforce.com/s/articleView?id=platform.deactivating_users.htm&type=5) | Moves them as inactive, and lists their open work |
-| **Deal history** | A new row for each change to [amount, probability, stage or close date](https://developer.salesforce.com/docs/platform/object-reference/references/standard-objects/object-opportunityhistory.html) | Moves every row. Two rows with the same stage aren't two visits |
+| **Deal history** | A new entry for each change to [amount, probability, stage or close date](https://help.salesforce.com/s/articleView?id=sales.opp_history.htm&type=5) | Moves every row. Two rows with the same stage aren't two visits |
 
 We found no public page that describes the exact date format inside Data Export files. The script reads the formats that Salesforce [lists for Data Loader](https://help.salesforce.com/s/articleView?id=000385167&type=1). If a time has no time zone, it's read as UTC, and the check tells you how many there were.
+
+**Check these by hand.** The names of the files and columns, such as `OpportunityHistory`, `OpportunityStage` and `ConvertedDate`, are the ones in Salesforce's developer reference. When we went back to confirm them on December 19, 2026, that site refused our page reader, so we give no link. Compare them with your own files. `migrate.py` stops and names any file or column it can't find.
 
 ---
 
@@ -205,7 +214,11 @@ psql -d your_database -v ON_ERROR_STOP=1 -f postgres/tables.sql
 psql -d your_database -v ON_ERROR_STOP=1 -f my-rehearsal/load-postgres.sql
 ```
 
-It's one transaction, so either everything is loaded or nothing is. Then check PostgreSQL itself, not only the SQLite copy:
+It's one transaction, so either everything is loaded or nothing is.
+
+**It never overwrites anyone's work.** The file only fills empty tables. If they already hold exactly the same rows, it does nothing. If anything differs, even one record that a person added or changed, it stops with an error and changes nothing. To load a newer export, or to start again, make a new, empty database and load both files into it. Keep the old one if people have worked in it.
+
+Then check PostgreSQL itself, not only the SQLite copy:
 
 ```bash
 mkdir tables
@@ -223,7 +236,7 @@ With Docker, `sh postgres/check.sh` does all of this with the sample, in a throw
 | `sf_id_map` | Which Salesforce ID became which new record. Keep it for good |
 | `needs_person` | The list, with the full original row |
 
-These tables are a safe landing place, not a finished CRM. They have no login, no permissions and no screens. When the check has passed, move the data on into your real design, such as the [schema in the blueprint](https://github.com/slashdevhq/custom-crm-blueprint/tree/main/schema).
+These tables are a safe landing place, not a finished CRM. They have no login, no permissions and no screens. When the check has passed, and before anyone is let in, move the data on into your real design, such as the [schema in the blueprint](https://github.com/slashdevhq/custom-crm-blueprint/tree/main/schema). Then [compare the two](templates/03-switch-over-day.md#compare-the-landing-tables-with-the-final-design). `check.py` doesn't cover that second move.
 
 ---
 
@@ -246,7 +259,7 @@ These tables are a safe landing place, not a finished CRM. They have no login, n
 |---|---|
 | [Field mapping sheet](templates/01-field-mapping.md) | Decide what happens to every field, stage, owner and custom object |
 | [What isn't in the export](templates/02-not-in-the-export.md) | List automations, reports, files, email sync and permissions |
-| [Switch-over day](templates/03-switch-over-day.md) | Plan the day step by step, with a way back |
+| [Switch-over day](templates/03-switch-over-day.md) | Plan the day step by step, with two ways back |
 | [Questions for a migration company](templates/04-questions-for-a-migration-company.md) | Compare companies on how they prove their work |
 
 ---
@@ -285,10 +298,10 @@ The script and the check run on SQLite and PostgreSQL. The ideas work anywhere, 
 ## How we wrote and tested this
 
 - **We had no Salesforce account to test with.** The sample files are built from Salesforce's public documentation. Your real files may differ, so start with a rehearsal. If something doesn't match, [tell us](CONTRIBUTING.md).
-- **26 tests** cover the sample, repeated runs and odd input, such as damaged IDs, half-finished files and two runs at once. One of them damages the new tables in 24 ways, and the check has to fail each time.
-- **We broke the two scripts on purpose in 55 ways,** such as cutting text at 255 characters or skipping deleted rows in silence. The tests caught 54. The one they missed was a row that was both moved and listed, so we added a test for it, and then all 55 were caught.
-- **We loaded the sample into PostgreSQL 16 and 18** with the server set to New York time, loaded it twice, copied it back out, and the check passed.
-- **The facts about Salesforce** come from its own help pages, developer guides and agreement, opened on December 19, 2026.
+- **40 tests** cover the sample, repeated runs and odd input, such as damaged IDs, swallowed rows, half-finished files and two runs at once. You can run them with `python3 -m unittest discover -s tests`.
+- **One test damages the new tables in 35 ways,** such as cutting a text short, shifting times or giving a false reason for a row that was left out. The check has to fail each time. The list is in [the test file](tests/test_migration.py), so add a kind of damage you worry about.
+- **PostgreSQL 16 and 18:** `sh postgres/check.sh` loads the sample with the server set to New York time, copies it back out and checks it. Then it changes and adds records the way people would, and makes sure that a second load is refused and changes nothing.
+- **The facts about Salesforce** come from its own help pages, Trailhead and agreement, opened on December 19, 2026. The names in its files [need a check by hand](#what-the-files-look-like).
 - **The advice is our opinion.** We build CRMs for a living, so weigh it with that in mind.
 - **All names, companies and amounts in the sample are made up.** They aren't a benchmark.
 

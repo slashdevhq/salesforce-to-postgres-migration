@@ -7,12 +7,14 @@
     ... --counts record-counts.csv                            also compare with counts taken in Salesforce
 
 It only reads. It shares no code with migrate.py on purpose: a mistake in one shouldn't hide in both.
-Exit code: 0 pass, 1 fail, 2 could not check.
+
+Exit code: 0 pass, 1 fail, 2 could not check. A pass can still say NOT FINISHED (rows wait for a person) or
+LOOK FIRST (something this script can't judge). So read the last lines, and don't rely on the exit code alone.
 """
 import argparse, csv, json, os, re, sqlite3, sys
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 csv.field_size_limit(2**31 - 1)
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -123,9 +125,41 @@ def csv_rows(path):
     return rows[0], rows[1:]
 
 
+def same_but_for_capitals(names):
+    """Account.csv and account.csv would be read as one object, and one of them would be forgotten."""
+    files = [n for n in names if n.lower().endswith(".csv")]
+    count = Counter(n.lower() for n in files)
+    return sorted(n for n in files if count[n.lower()] > 1)
+
+
+def all_files(folder):
+    found = []
+    for item in sorted(os.scandir(folder), key=lambda i: i.name):
+        if item.is_dir(follow_symlinks=False):
+            found += [os.path.join(item.name, n) for n in all_files(item.path)]
+        elif item.name not in (".DS_Store", "Thumbs.db"):
+            found.append(item.name)
+    return found
+
+
+def not_read(folder):
+    """Files in the export folder that this script doesn't open, so it can't say anything about them."""
+    return [n for n in all_files(folder) if os.sep in n or not n.lower().endswith(".csv")]
+
+
+def rows_inside(text):
+    """Lines inside a value that begin like a record: an ID, then a comma, a quote or the end."""
+    lines = text.replace("\r", "\n").split("\n")[1:]
+    starts = [re.split(r'[^0-9A-Za-z]', line.strip().lstrip('"'), maxsplit=1)[0] for line in lines]
+    return sum(1 for s in starts if long_id(s) and any(c.isdigit() for c in s))
+
+
 def read_source(folder):
     if not os.path.isdir(folder):
         raise CannotCheck(f"There is no folder called {folder}")
+    twins = same_but_for_capitals(os.listdir(folder))
+    if twins:
+        raise CannotCheck(f"These files differ only in capitals: {', '.join(twins)}. Keep one, or join them into one file.")
     proper = {o.lower(): o for o in PLAN}
     source = {}
     for name in sorted(os.listdir(folder)):
@@ -180,7 +214,7 @@ def money(totals):
 
 class Report:
     def __init__(self):
-        self.failures = []
+        self.failures, self.look = [], []
 
     def line(self, ok, text, examples=()):
         print(("  ok    " if ok else "  FAIL  ") + text)
@@ -189,9 +223,26 @@ class Report:
         if not ok:
             self.failures.append(text)
 
+    def look_at(self, text):
+        """Something a person must judge. It doesn't fail the check, but it's repeated at the end."""
+        print("  LOOK  " + text)
+        self.look.append(text)
 
-def check(source, new, counts=None, currency=None):
+
+def one_currency(source, currency):
+    """--currency says there is only one. Any file that shows another one proves that wrong."""
+    for obj, (header, rows) in source.items():
+        for spot, name in enumerate(header):
+            if name.lower() == "currencyisocode":
+                found = {r[spot] for r in rows if len(r) == len(header) and r[spot] not in ("", currency)}
+                if found:
+                    raise CannotCheck(f"--currency says {currency}, but {obj} also has {', '.join(sorted(found))[:60]}")
+
+
+def check(source, new, counts=None, currency=None, others=()):
     report = Report()
+    if currency:
+        one_currency(source, currency)
     by_id = {t: {r["id"]: r for r in new[t]} for t, _ in PLAN.values()}
     mapped = {(m["object"], m["sf_id"]): m for m in new["sf_id_map"]}
     listed = defaultdict(list)
@@ -237,7 +288,7 @@ def check(source, new, counts=None, currency=None):
     # 2. Every field of every moved row
     print("\n2. Did every field arrive unchanged?")
     short, changed, shifts, day_off, links, unlisted, extras, fields = [], [], Counter(), [], [], [], [], 0
-    no_zone = at_limit = 0
+    no_zone = 0
     for (obj, sf_id), (row, got, n) in moved.items():
         extra = {c: v for c, v in row.items() if v != "" and c not in ("Id", "IsDeleted") and c not in [p[0] for p in PLAN[obj][1]]}
         for sf, mark, col in PLAN[obj][1]:
@@ -259,7 +310,6 @@ def check(source, new, counts=None, currency=None):
             text = row.get(sf, (currency or "") if sf == "CurrencyIsoCode" else "")
             a, b = meaning(text, mark), safe_meaning(got[col], mark)
             no_zone += mark == "@" and a is not None and not re.search(r"(Z|[+-]\d\d:?\d\d)$", text[10:])
-            at_limit += mark == "=" and len(text) in (255, 1000, 32000)
             if a == b:
                 continue
             if mark == "=" and b and a and len(b) < len(a) and a.startswith(b.rstrip(".\u2026")):
@@ -346,6 +396,26 @@ def check(source, new, counts=None, currency=None):
     report.line(stage_old == stage_new, "The same number of deals for every stage and owner together")
 
     print("\n6. Is the export itself complete?")
+    print("  Count Task and Event WITH archived and WITHOUT deleted records. A normal count leaves the archived ones out,")
+    print("  and so does a normal export. Then both numbers agree while years of activities are missing.")
+    for obj in ("Task", "Event"):
+        header, rows = source[obj]
+        spot = [h.lower() for h in header].index("isarchived") if "isarchived" in [h.lower() for h in header] else None
+        if spot is None:
+            report.look_at(f"{obj}.csv has no IsArchived column, so nobody can tell if the archived records are in it")
+            continue
+        archived = sum(len(r) == len(header) and r[spot].lower() in ("true", "1") for r in rows)
+        if archived:
+            print(f"  ok    {obj}: {archived} of {len(rows)} rows are archived ones")
+        else:
+            report.look_at(f"{obj}.csv has no archived record. If you've used Salesforce for over a year, some are probably missing")
+    if others:
+        report.look_at(f"{len(others)} files in the export folder were NOT read: {', '.join(others[:5])}{' ...' * (len(others) > 5)}")
+    swallowed = [f"{obj} row {n} {header[i] if i < len(header) else ''}".rstrip() for obj, (header, rows) in source.items()
+                 for n, r in enumerate(rows, 1) for i, text in enumerate(r) if "\n" in text or "\r" in text if rows_inside(text)]
+    if swallowed:
+        report.look_at(f"{len(swallowed)} values have a line that starts with a Salesforce ID. A misplaced quote may have "
+                       f"swallowed whole rows: {', '.join(swallowed[:3])}{' ...' * (len(swallowed) > 3)}")
     if counts is None:
         print("  NOT CHECKED. This script can't see Salesforce. Count the records there and use --counts.")
     else:
@@ -363,7 +433,12 @@ def check(source, new, counts=None, currency=None):
     used = {d["stage"] for t in ("deals", "deal_history") for d in new[t]}
     unused = [s["name"] for s in new["stages"] if s["name"] not in used]
     print(f"  Stages no deal has used: {', '.join(unused) or 'none'}")
-    print(f"  Texts that are exactly 255, 1,000 or 32,000 characters long: {at_limit}. Open them. They may have been cut before the export")
+    limits = Counter(f"{obj}.{header[i]}" for obj, (header, rows) in source.items() for r in rows if len(r) == len(header)
+                     for i, text in enumerate(r) if len(text) in (255, 1000, 32000))
+    print(f"  Texts that are exactly 255, 1,000 or 32,000 characters long, in any column of any file: {sum(limits.values())}"
+          + (". Open them. They may have been cut before the export" if limits else ""))
+    for place, n in limits.most_common(5):
+        print(f"    {n:>5}  {place}")
     print(f"  Times without a time zone in the file: {no_zone}" + (". They were read as UTC. Compare a few with Salesforce" if no_zone else ""))
 
     review = sum(yes_no(i["moved"]) for i in new["needs_person"])
@@ -376,6 +451,8 @@ def check(source, new, counts=None, currency=None):
         print(f"NOT FINISHED: {len(waiting)} rows were NOT moved. A person has to decide about each one.")
     if review:
         print(f"Also: {review} notes about rows that were moved but need a look.")
+    for text in report.look:
+        print(f"LOOK FIRST: {text}")
     if counts is None:
         print("This does not prove the export was complete. See part 6.")
     return 0
@@ -391,7 +468,10 @@ def safe_meaning(text, mark):
 
 def reason_holds(item, obj, row, cells, header, sf_id, moved, currency):
     """Don't trust the list. Look at the source row again and see if the reason is true."""
-    raw = json.loads(item["raw"])
+    try:
+        raw = json.loads(item["raw"] or "")
+    except ValueError:
+        return False
     if raw != (row if isinstance(raw, dict) else cells):
         return False
     code = item["code"]
@@ -406,10 +486,10 @@ def reason_holds(item, obj, row, cells, header, sf_id, moved, currency):
     if code == "repeat":
         return (obj, sf_id) in moved
     if code == "no_parent":
-        return obj == "OpportunityHistory" and ("Opportunity", long_id(row["OpportunityId"])) not in moved
+        return obj == "OpportunityHistory" and ("Opportunity", long_id(row.get("OpportunityId"))) not in moved
     if code == "no_currency":
-        return bool(row["Amount"]) and not row.get("CurrencyIsoCode", currency)
-    if code == "bad_value":
+        return bool(row.get("Amount")) and not row.get("CurrencyIsoCode", currency)
+    if code == "bad_value" and obj in PLAN and row:
         for sf, mark, _ in PLAN[obj][1]:
             text = row.get(sf, "")
             try:
@@ -441,7 +521,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         print(f"Comparing {args.export} with {args.new}")
-        return check(read_source(args.export), right_columns(read_new(args.new)), read_counts(args.counts) if args.counts else None, args.currency)
+        with localcontext() as exact:
+            exact.prec = 100_000  # the normal 28 digits would round a very long amount, or crash on it
+            return check(read_source(args.export), right_columns(read_new(args.new)),
+                         read_counts(args.counts) if args.counts else None, args.currency, not_read(args.export))
     except (CannotCheck, OSError) as e:
         print(f"COULD NOT CHECK. This is not a pass. {e}", file=sys.stderr)
         return 2

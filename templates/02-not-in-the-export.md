@@ -19,9 +19,9 @@ Go through this before you agree on a date. Each line needs an owner and a decis
 | **Installed packages** | Their data may be in custom objects. Their features aren't | Decide for each: replace or drop | | |
 | **Old links** | Links to Salesforce records in emails and documents will stop working | Keep the ID table, so an old ID can still be looked up | | |
 
-Set-up is what Salesforce calls [metadata](https://developer.salesforce.com/docs/atlas.en-us.api_meta.meta/api_meta/meta_intro.htm). An admin can retrieve much of it with other tools. That gives you a record of how things worked. It doesn't run in another CRM.
+Set-up is what Salesforce calls [metadata](https://trailhead.salesforce.com/content/learn/modules/package-xml/package-xml-api). An admin can retrieve much of it with other tools. That gives you a record of how things worked. It doesn't run in another CRM.
 
 ## Two things the files do contain, but reports may not show
 
-- **Older activities.** Salesforce archives [events that ended, and closed tasks that were due, more than 365 days ago](https://help.salesforce.com/s/articleView?id=sales.activities_archived.htm&type=5). Archived activities aren't in reports. They are in the Data Export files. In Data Loader you need "Export All".
-- **Converted leads.** Leads that became a contact and a deal [can still be exported](https://developer.salesforce.com/docs/platform/object-reference/references/standard-objects/object-lead.html), with the IDs of what they became.
+- **Older activities.** Salesforce [archives three kinds](https://help.salesforce.com/s/articleView?id=sales.activities_archived.htm&type=5): events that ended more than 365 days ago, closed tasks that were due more than 365 days ago, and closed tasks with no due date that were created more than 365 days ago. Archived activities aren't in reports. They are in the Data Export files. In Data Loader you need "Export All". A normal count leaves them out too, so [count them the right way](03-switch-over-day.md#count-tasks-and-events-the-right-way).
+- **Converted leads.** Leads that became a contact and a deal [are kept in Salesforce](https://help.salesforce.com/s/articleView?id=000385192&type=1). They have [fields with the IDs](https://help.salesforce.com/s/articleView?id=000385824&type=1) of what they became. Check that your `Lead.csv` has rows where `IsConverted` is true.

@@ -1,4 +1,5 @@
 -- The tables migrate.py fills, for PostgreSQL 15 or newer. Load this into an empty database first, then load-postgres.sql.
+-- The load file only fills empty tables. If they hold anything else, it stops and changes nothing.
 --
 -- They keep Salesforce's shape on purpose, so that every value can be compared with the export.
 -- Reshape them into your final design AFTER check.py passes. Tables to aim for:

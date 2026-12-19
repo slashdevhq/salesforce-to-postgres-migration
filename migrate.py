@@ -9,12 +9,13 @@ It reads the export and never changes it. It writes three files to the --out fol
     needs-a-person.csv  the same list, for a spreadsheet. A later run adds needs-a-person-2.csv
     load-postgres.sql   the same data for PostgreSQL. Load postgres/tables.sql first
 
-Run it again with a newer export and records are updated, not added twice.
+Run it again with a newer export and the records in crm.db are updated, not added twice.
+load-postgres.sql only fills empty tables. It never changes a record that's already there.
 """
 import argparse, csv, json, os, re, sqlite3, sys, tempfile
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 csv.field_size_limit(2**31 - 1)
 APP_ID = 0x53465047  # marks a crm.db made by this script, so we never touch someone else's file
@@ -93,6 +94,7 @@ REASONS = {  # code: (was the row moved?, what it means)
     "same_email": (1, "Another contact has the same email address"),
     "same_company": (1, "Another account has the same name or website"),
     "inactive_owner": (1, "Open work that belongs to someone who has left"),
+    "swallowed": (1, "A line inside a value starts with a Salesforce ID. A misplaced quote may have swallowed rows"),
     "unknown_stage": (1, "The stage is not in the stage list"),
     "gone": (1, "It came from an earlier run and this run did not move it"),
 }
@@ -172,11 +174,45 @@ def read_csv(path):
     return header, rows[1:]
 
 
+def csv_names(names):
+    """File name per object, in small letters. Account.csv and account.csv together stop the job: which is right?"""
+    found = {}
+    for name in sorted(names):
+        if name.lower().endswith(".csv"):
+            other = found.setdefault(name[:-4].lower(), name)
+            if other != name:
+                raise Stop(f"{other} and {name} differ only in capitals. Keep one, or join them into one file.")
+    return found
+
+
+def unread_files(folder):
+    """Everything in the folder that read_export doesn't open: subfolders, zip files, attachments."""
+    def stop(error):
+        raise error
+    out = []
+    for place, folders, files in os.walk(folder, onerror=stop):
+        links = [d for d in folders if os.path.islink(os.path.join(place, d))]
+        out += [os.path.relpath(os.path.join(place, n), folder) for n in files + links
+                if n not in (".DS_Store", "Thumbs.db") and not (place == folder and n.lower().endswith(".csv"))]
+    return sorted(out)
+
+
+def holds_rows(text):
+    """Does a later line of this value start with something like a Salesforce ID? Then it may be a whole row."""
+    if "\n" not in text and "\r" not in text:
+        return False
+    for line in re.split(r"[\r\n]+", text)[1:]:
+        start = re.match(r'[\s"]*([A-Za-z0-9]{15,18})(?![A-Za-z0-9])', line, re.ASCII)
+        if start and re.search(r"\d", start[1]) and id18(start[1]):
+            return True
+    return False
+
+
 def read_export(folder):
     """Read every CSV in the folder. A missing file stops the job, because it would look like zero records."""
     if not os.path.isdir(folder):
         raise Stop(f"There is no folder called {folder}")
-    names = {n[:-4].lower(): n for n in sorted(os.listdir(folder)) if n.lower().endswith(".csv")}
+    names = csv_names(os.listdir(folder))
     missing = [o for o in MAPPING if o.lower() not in names]
     if missing:
         raise Stop("These files are missing: " + ", ".join(f"{o}.csv" for o in missing)
@@ -222,6 +258,12 @@ def create_tables(db):
 
 def load(db, export, currency=None):
     """Move everything inside one transaction. Returns a count per object."""
+    for obj, (header, rows) in export.items():
+        place = [h.lower() for h in header].index("currencyisocode") if "currencyisocode" in map(str.lower, header) else None
+        other = {r[place] for r in rows if len(r) == len(header)} - {"", currency} if place is not None and currency else None
+        if other:
+            raise Stop(f"You gave --currency {currency}, but {obj}.csv also has {', '.join(sorted(other))[:60]}. "
+                       "Export CurrencyIsoCode for every object and leave --currency out.")
     todo, ids, kept = [], {}, {}
     active = {}  # user ID -> still works here
 
@@ -263,7 +305,7 @@ def load(db, export, currency=None):
                 if kind != "link":
                     try:
                         values[new] = convert(row.get(sf, currency if kind == "currency" else ""), kind)
-                    except (ValueError, OverflowError):
+                    except (ValueError, OverflowError, InvalidOperation):
                         bad = bad or sf
             if bad:
                 note("bad_value", obj, row_no, row, f': {bad} is "{row[bad][:40]}"', bad)
@@ -318,6 +360,9 @@ def load(db, export, currency=None):
             companies["name", re.sub(r"\W+", " ", (v["name"] or "").lower()).strip()].add(sf_id)
             companies["site", re.sub(r"^(https?://)?(www\.)?|/.*$", "", (v["website"] or "").lower().strip())].add(sf_id)
     for (obj, sf_id), (row_no, row, v) in kept.items():
+        held = [c for c, text in row.items() if holds_rows(text)]
+        if held:
+            note("swallowed", obj, row_no, row, f": {', '.join(held)}", held[0])
         if obj == "Contact" and not row["AccountId"]:
             note("no_company", obj, row_no, row, field="AccountId")
         if obj == "Contact" and v["email"]:
@@ -344,37 +389,68 @@ def load(db, export, currency=None):
 
 
 def postgres_sql(db):
-    """The same rows as INSERT statements, in one transaction. Safe to load twice."""
+    """The same rows for PostgreSQL, in one transaction. It fills empty tables and never changes a filled one.
+
+    The rows go into temporary tables first. If the real tables are empty they're copied over. If they hold exactly
+    the same rows, there's nothing to do. Anything else stops the load, so nobody's work is overwritten.
+    """
     def quote(v):
         return "NULL" if v is None else str(v) if isinstance(v, int) else "'" + v.replace("'", "''") + "'"
+    tables = [*TABLE_OF.values(), "sf_id_map", "needs_person"]
     yield "\\set ON_ERROR_STOP on\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\nBEGIN;\n"
-    yield "DELETE FROM needs_person;\n"
-    # The ID map goes first. If the database was filled from a different crm.db, this fails and nothing changes.
-    for table, key in [("sf_id_map", "object, sf_id, new_id"), *((t, "id") for t in TABLE_OF.values()), ("needs_person", "id")]:
-        info = db.execute(f"PRAGMA table_info({table})").fetchall()
-        names = [c[1] for c in info]
+    yield f"LOCK TABLE {', '.join(tables)} IN SHARE ROW EXCLUSIVE MODE;\n"  # nobody can add a record while we look
+    for table in tables:
+        names = [c[1] for c in db.execute(f"PRAGMA table_info({table})")]
         flags = {n for n in names if n.startswith("is_") or n in ("opted_out_of_email", "do_not_call", "moved")}
-        update = ", ".join(f"{n} = excluded.{n}" for n in names if n not in key.split(", "))
+        yield f"CREATE TEMP TABLE load_{table} (LIKE {table}) ON COMMIT DROP;\n"
         for row in db.execute(f"SELECT * FROM {table} ORDER BY 1, 2"):
             cells = [("TRUE" if v else "FALSE") if n in flags and v is not None else quote(v) for n, v in zip(names, row)]
-            yield (f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join(cells)}) "
-                   f"ON CONFLICT ({key}) DO UPDATE SET {update};\n")
-    for table in TABLE_OF.values():  # so the next record your app adds gets a free number
-        yield f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), (SELECT coalesce(max(id), 0) + 1 FROM {table}), false);\n"
-    yield "COMMIT;\n"
+            yield f"INSERT INTO load_{table} ({', '.join(names)}) VALUES ({', '.join(cells)});\n"
+    # setval tells each table where to go on counting, so the next record your app adds gets a free number
+    yield f"""DO $load$
+DECLARE
+  t text;
+  n bigint;
+  filled boolean := false;
+  other text := '';
+BEGIN
+  FOREACH t IN ARRAY ARRAY['{"', '".join(tables)}'] LOOP
+    EXECUTE format('SELECT count(*) FROM (SELECT 1 FROM %I LIMIT 1) x', t) INTO n;
+    filled := filled OR n > 0;
+    EXECUTE format('SELECT count(*) FROM ((TABLE %1$I EXCEPT ALL TABLE %2$I) UNION ALL (TABLE %2$I EXCEPT ALL TABLE %1$I)) x',
+                   t, 'load_' || t) INTO n;
+    IF n > 0 THEN other := other || ' ' || t; END IF;
+  END LOOP;
+  IF filled AND other <> '' THEN
+    RAISE EXCEPTION 'STOPPED. Nothing was changed. These tables are not empty and differ from this file:%', other
+      USING HINT = 'To load this file, make a new, empty database and load postgres/tables.sql into it first. Keep this one if people have worked in it.';
+  ELSIF filled THEN
+    RAISE NOTICE 'These tables already hold exactly this load. Nothing to do.';
+    RETURN;
+  END IF;
+  FOREACH t IN ARRAY ARRAY['{"', '".join(tables)}'] LOOP
+    EXECUTE format('INSERT INTO %I SELECT * FROM %I', t, 'load_' || t);
+    IF t NOT IN ('sf_id_map', 'needs_person') THEN
+      EXECUTE format('SELECT setval(pg_get_serial_sequence(%1$L, %2$L), coalesce(max(id), 0) + 1, false) FROM %1$I', t, 'id');
+    END IF;
+  END LOOP;
+END
+$load$;
+COMMIT;
+"""
 
 
-def write_file(path, chunks):
-    """Write next to the target, then swap it in, so a crash never leaves half a file."""
+def write_beside(path, chunks):
+    """Write a finished file next to the target and return its name. os.replace then swaps it in."""
     handle, temp = tempfile.mkstemp(dir=os.path.dirname(path))
     try:
         with os.fdopen(handle, "w", encoding="utf-8", newline="") as f:
             for chunk in chunks:
                 f.write(chunk)
-        os.replace(temp, path)
     except BaseException:
         os.unlink(temp)
         raise
+    return temp
 
 
 def list_csv(db):
@@ -425,6 +501,7 @@ def main(argv=None):
         if args.currency and not re.fullmatch("[A-Z]{3}", args.currency):
             raise Stop("--currency needs three capital letters, such as USD")
         export = read_export(args.export)
+        others = unread_files(args.export)
         db = open_output(args.out, args.export)
         try:
             create_tables(db)
@@ -432,9 +509,22 @@ def main(argv=None):
             number = 1  # people write decisions in this file, so an older one is never replaced
             while os.path.lexists(todo := os.path.join(args.out, f"needs-a-person{f'-{number}' if number > 1 else ''}.csv")):
                 number += 1
-            write_file(todo, list_csv(db))
-            write_file(os.path.join(args.out, "load-postgres.sql"), postgres_sql(db))
-            db.execute("COMMIT")
+            # Write both files completely, then save the database, then put the files in place
+            ready = []
+            try:
+                for path, chunks in ((todo, list_csv(db)), (os.path.join(args.out, "load-postgres.sql"), postgres_sql(db))):
+                    ready.append((write_beside(path, chunks), path))
+                db.execute("COMMIT")
+            except BaseException:
+                for temp, _ in ready:
+                    os.unlink(temp)
+                raise
+            try:
+                for temp, path in ready:
+                    os.replace(temp, path)
+            except OSError as e:
+                print(f"NOT FINISHED. crm.db was saved, but {path} was not. Run migrate.py again. {e}", file=sys.stderr)
+                return 2
             print(f"{'From Salesforce':<20}{'Rows':>7}{'Moved':>7}{'Not moved':>11}   New table")
             for obj, (total, moved) in counts.items():
                 print(f"{obj:<20}{total:>7}{moved:>7}{total - moved:>11}   {TABLE_OF.get(obj, 'none')}")
@@ -446,12 +536,11 @@ def main(argv=None):
                     print(f"  {n:>5}  {REASONS[code][1]}")
         finally:
             db.close()
-        others = sum(len(f) for _, _, f in os.walk(args.export)) - len(export)
         if others:
-            print(f"\n{others} other files in the export folder were NOT read, such as attachments or files in subfolders.")
+            print(f"\nNOT READ: {len(others)} other files in the export folder: {', '.join(others[:5])}{' ...' * (len(others) > 5)}")
         print(f"\nThe full list is in {todo}. Now run check.py.")
         return 0
-    except (Stop, OSError) as e:
+    except (Stop, OSError, sqlite3.Error) as e:
         print(f"STOPPED. Nothing was saved. {e}", file=sys.stderr)
         return 2
 

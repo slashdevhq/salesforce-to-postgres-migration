@@ -7,6 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "sample-export")
 rnd = random.Random(7)
 START = datetime(2025, 1, 6, 14, 0, 0)
+ARCHIVED_BEFORE = "2025-12-19"  # the sample was exported on December 19, 2026. Older activities are archived
 
 
 def sf_id(prefix, n, tail="DemoA"):
@@ -138,13 +139,14 @@ def main():
                       "ActivityDate": (t + timedelta(days=2)).strftime("%Y-%m-%d") if i % 8 else "",
                       "Status": "Not Started" if open_ else "Completed", "IsClosed": yes[not open_],
                       "Description": "Talked about price.\nThey will call back." if i % 5 == 0 else "",
+                      "IsArchived": yes[not open_ and (t + timedelta(days=2 if i % 8 else 0)).strftime("%Y-%m-%d") < ARCHIVED_BEFORE],
                       "OwnerId": seller[i % 4], **made(t, seller[i % 4], 1)})
     tasks[21]["WhatId"] = sf_id("a01", 2)             # linked to a custom object
 
     events = []
     for i in range(1, 21):
         # Half of these are in the evening in New York, so the UTC date is already the next day
-        t = datetime(2026, 1, 12, 2 if i % 2 else 15, 30) + timedelta(days=11 * i)
+        t = datetime(2026, 1, 12, 2 if i % 2 else 15, 30) + timedelta(days=11 * i - 400 * (i > 15))
         all_day = i % 6 == 0
         if all_day:
             t = t.replace(hour=0, minute=0)
@@ -152,6 +154,7 @@ def main():
                        "Subject": "Demo call", "Location": "", "IsAllDayEvent": yes[all_day],
                        "ActivityDate": (t if all_day else t - timedelta(hours=5)).strftime("%Y-%m-%d"), "StartDateTime": stamp(t),
                        "EndDateTime": stamp(t if all_day else t + timedelta(minutes=45)), "Description": "", "OwnerId": seller[i % 3],
+                       "IsArchived": yes[t.strftime("%Y-%m-%d") < ARCHIVED_BEFORE],
                        **made(t - timedelta(days=4), seller[i % 3], 1)})
 
     visits = [{"Id": sf_id("a01", i), "Name": f"Visit {i}", "Account__c": accounts[i]["Id"], "Visited_On__c": f"2026-05-0{i}",

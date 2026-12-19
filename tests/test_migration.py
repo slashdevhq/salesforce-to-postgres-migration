@@ -1,6 +1,7 @@
 """Run: python3 -m unittest discover -s tests"""
 import contextlib, csv, io, os, re, shutil, sqlite3, sys, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -145,6 +146,17 @@ class DamageIsNoticed(Case):
         "its map entry is missing too": ("DELETE FROM sf_id_map WHERE object = 'Task' AND new_id = 5", "missing without a reason"),
         "a listed row is forgotten": ("DELETE FROM needs_person WHERE code = 'deleted'", "missing without a reason"),
         "a false excuse": ("UPDATE needs_person SET code = 'deleted' WHERE code = 'no_currency'", "isn't true"),
+        "false: it's a repeat": ("UPDATE needs_person SET code = 'repeat' WHERE code = 'no_currency'", "isn't true"),
+        "false: no table for it": ("UPDATE needs_person SET code = 'no_table' WHERE code = 'no_currency'", "isn't true"),
+        "false: the ID is bad": ("UPDATE needs_person SET code = 'bad_id' WHERE code = 'no_currency'", "isn't true"),
+        "false: the row is bad": ("UPDATE needs_person SET code = 'bad_row' WHERE code = 'no_currency'", "isn't true"),
+        "false: a value is bad": ("UPDATE needs_person SET code = 'bad_value' WHERE code = 'no_currency'", "isn't true"),
+        "false: no currency": ("UPDATE needs_person SET code = 'no_currency' WHERE code = 'repeat'", "isn't true"),
+        "false: its deal is gone": ("UPDATE needs_person SET code = 'no_parent' WHERE code = 'repeat'", "isn't true"),
+        "a reason nobody knows": ("UPDATE needs_person SET code = 'because' WHERE code = 'deleted'", "isn't true"),
+        "the listed row can't be read": ("UPDATE needs_person SET raw = '{' WHERE code = 'deleted'", "isn't true"),
+        "custom fields can't be read": ("UPDATE people SET salesforce_fields = '{' WHERE id = 3", "1 records lost or changed a custom"),
+        "custom fields are gone": ("UPDATE people SET salesforce_fields = '' WHERE id = 3", "1 records lost or changed a custom"),
         "a listed row lost its data": ("UPDATE needs_person SET raw = '{}' WHERE code = 'no_currency'", "isn't true"),
         "moved and on the list": ("UPDATE needs_person SET moved = 0 WHERE code = 'no_company'", "both moved and listed"),
         "a record from nowhere": ("INSERT INTO companies (name, salesforce_fields) VALUES ('Ghost', '{}')", "don't come from this export"),
@@ -180,6 +192,15 @@ class DamageIsNoticed(Case):
                 self.assertTrue(any(message in line for line in text.splitlines() if "ok " not in line[:6]), text)
                 self.assertNotIn("PASS", text)
 
+    def test_a_false_no_currency_about_a_deal_that_has_one(self):
+        self.migrate()
+        self.edit("Opportunity", lambda rows: rows[37].update(CurrencyIsoCode="USD"))
+        raw = [r for r, in self.sql("SELECT raw FROM needs_person WHERE code = 'no_currency'")][0]
+        self.sql("UPDATE needs_person SET raw = ? WHERE code = 'no_currency'", raw.replace('"CurrencyIsoCode": ""', '"CurrencyIsoCode": "USD"'))
+        code, text = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("1 rows were left out for a reason that isn't true", text)
+
     def test_counts_from_salesforce(self):
         self.migrate()
         path = os.path.join(self.dir, "counts.csv")
@@ -201,7 +222,8 @@ class OddInput(Case):
 
     def test_date_formats(self):
         for text, expected in (("2026-03-01T04:30:00.000Z", "2026-03-01T04:30:00Z"), ("2026-03-01 04:30:00", "2026-03-01T04:30:00Z"),
-                               ("2026-03-01T04:30:00.000+0000", "2026-03-01T04:30:00Z"), ("2026-02-28T23:30:00-05:00", "2026-03-01T04:30:00Z")):
+                               ("2026-03-01T04:30:00.000+0000", "2026-03-01T04:30:00Z"), ("2026-02-28T23:30:00-05:00", "2026-03-01T04:30:00Z"),
+                               ("2026-03-01T10:00:00+05:30", "2026-03-01T04:30:00Z"), ("2026-03-01T18:30:00.000+1400", "2026-03-01T04:30:00Z")):
             self.assertEqual(migrate.convert(text, "datetime"), expected)
             self.assertEqual(check.moment(text).isoformat(), "2026-03-01T04:30:00+00:00")
         for text in ("2026-03-01", "2026-03-01T00:00:00.000Z", "2026-03-01 00:00:00"):
@@ -213,7 +235,7 @@ class OddInput(Case):
                     reader(text)
 
     def test_ids(self):
-        # The example on Salesforce's field types page: these two 15-character IDs are different
+        # These two differ only in capitals, so they are two records. Salesforce's help article 000385066 has the rule
         for program in (migrate.id18, check.long_id):
             self.assertNotEqual(program("000000000000Abc"), program("000000000000aBC"))
             self.assertEqual(program("000000000000Abc"), "000000000000AbcAAE")
@@ -258,7 +280,7 @@ class OddInput(Case):
         self.assertEqual(self.check()[0], 0)
 
     def test_one_currency(self):
-        for obj in ("Account", "Opportunity", "OpportunityHistory"):
+        for obj in ("Account", "Contact", "Lead", "Opportunity", "OpportunityHistory"):
             self.edit(obj, lambda rows: [{k: v for k, v in r.items() if k != "CurrencyIsoCode"} for r in rows])
         code, text = self.migrate()
         self.assertEqual(code, 2)
@@ -286,6 +308,88 @@ class OddInput(Case):
         self.assertFalse([c for c in cells if c[:1] in tuple("=+-@")])
 
 
+class LookFirst(Case):
+    """Things the check can't judge. It must say so in the last lines, also when everything else passes."""
+    def looks(self, *more):
+        self.assertEqual(self.migrate()[0], 0)
+        code, text = self.check(*more)
+        self.assertEqual(code, 0, text)
+        return [line for line in text.split("=" * 78)[1].splitlines() if line.startswith("LOOK FIRST")], text
+
+    def test_sample_has_nothing_to_look_at_first(self):
+        self.assertEqual(self.looks()[0], [])
+
+    def test_archived_activities_left_out_of_export_and_count(self):
+        # A normal export and a normal count both leave them out, so the two numbers agree
+        self.edit("Task", lambda rows: [r for r in rows if r["IsArchived"] == "false"])
+        path = os.path.join(self.dir, "counts.csv")
+        Path(path).write_text(Path(ROOT, "sample-counts.csv").read_text().replace("Task,50", "Task,16"))
+        found, text = self.looks("--counts", path)
+        self.assertIn("Every file has a count from Salesforce", text)
+        self.assertEqual(len(found), 1)
+        self.assertIn("Task.csv has no archived record", found[0])
+        self.assertIn("WITH archived and WITHOUT deleted", text)
+
+    def test_no_isarchived_column(self):
+        self.edit("Event", lambda rows: [{k: v for k, v in r.items() if k != "IsArchived"} for r in rows])
+        found, _ = self.looks()
+        self.assertEqual(len(found), 1)
+        self.assertIn("Event.csv has no IsArchived column", found[0])
+
+    def test_swallowed_rows(self):
+        # One quote too many at the start of a note, and one at its end three rows later. Both readers accept this
+        path = Path(self.export, "Site_Visit__c.csv")
+        ids = [r.split(",")[0].strip('"') for r in path.read_text().splitlines()[1:]]
+        path.write_text(f'Id,Name,Result__c\n{ids[0]},One,"fine\n{ids[1]},Two,fine\n{ids[2]},Three,fine"\n')
+        self.edit("Account", lambda rows: rows[0].update(Description=f'Note\n"{ids[0][:15]}","x"'))
+        found, _ = self.looks()
+        self.assertEqual(len(found), 1)
+        self.assertIn("2 values have a line that starts with a Salesforce ID", found[0])
+        self.assertIn("Site_Visit__c row 1 Result__c", found[0])
+        self.assertEqual(self.codes("Account").count("swallowed"), 1)
+
+    def test_normal_line_breaks_are_not_swallowed_rows(self):
+        self.edit("Account", lambda rows: rows[0].update(Description="Note\nrecommendations, and more\n2026-01-01, call\nA1"))
+        self.assertEqual(self.looks()[0], [])
+        self.assertNotIn("swallowed", self.codes())
+
+    def test_unread_files_are_named(self):
+        os.makedirs(os.path.join(self.export, "part 2"))
+        shutil.copy(os.path.join(self.export, "Task.csv"), os.path.join(self.export, "part 2"))
+        for name in ("export-2.zip", ".DS_Store"):
+            Path(self.export, name).write_bytes(b"x")
+        code, text = self.migrate()
+        self.assertIn("NOT READ: 2 other files in the export folder: export-2.zip, " + os.path.join("part 2", "Task.csv"), text)
+        found, _ = self.looks()
+        self.assertEqual(len(found), 1)
+        self.assertIn("2 files in the export folder were NOT read: export-2.zip, " + os.path.join("part 2", "Task.csv"), found[0])
+
+    def test_texts_that_may_have_been_cut(self):
+        def total():
+            return re.search(r"any column of any file: (\d+)", self.looks()[1])[1]
+        self.assertEqual(total(), "1")  # the planted one
+        self.edit("Account", lambda rows: rows[0].update(Region__c="x" * 255))
+        self.edit("Site_Visit__c", lambda rows: rows[0].update(Result__c="x" * 1000))
+        self.edit("Contact", lambda rows: rows[29].update(Title="x" * 32000))  # deleted, so it isn't moved
+        self.edit("Lead", lambda rows: rows[0].update(Company="x" * 254))
+        self.assertEqual(total(), "4")
+        self.assertIn("1  Site_Visit__c.Result__c", self.check()[1])
+
+    def test_times_without_a_zone(self):
+        def total():
+            return re.search(r"Times without a time zone in the file: (\d+)", self.looks()[1])[1]
+        self.assertEqual(total(), "0")
+        self.edit("Event", lambda rows: rows[0].update(StartDateTime="2026-01-23 02:30:00", EndDateTime="2026-01-23T03:15:00.000+0000"))
+        self.assertEqual(total(), "1")
+
+    def test_very_long_amounts(self):
+        for amount in ("1234567890123456789012345678.25", "9" * 400, "1E99"):
+            self.edit("Opportunity", lambda rows: rows[0].update(Amount=amount, IsClosed="false"))
+            self.looks()
+        self.sql("UPDATE deals SET amount = amount || '.01' WHERE id = 1")
+        self.assertEqual(self.check()[0], 1)
+
+
 class Refusals(Case):
     def refused(self, message, *more):
         code, text = self.migrate(*more)
@@ -302,6 +406,38 @@ class Refusals(Case):
         os.remove(os.path.join(self.export, "Task.csv"))
         shutil.copy(os.path.join(ROOT, "sample-export", "Task.csv"), self.export)
         self.refused("no column called WhoId")
+
+    def test_names_that_differ_only_in_capitals(self):
+        names = os.listdir(self.export)
+        self.assertEqual(len(migrate.csv_names(names)), 10)
+        self.assertEqual(check.same_but_for_capitals(names), [])
+        # A Mac disk can't hold both files, so pretend that the folder lists them
+        self.migrate()
+        real = os.listdir
+        for extra in ("account.csv", "Account.CSV", "SITE_VISIT__C.csv"):
+            with mock.patch("os.listdir", lambda p: real(p) + [extra] * (p == self.export)):
+                self.refused("differ only in capitals")
+                code, text = self.check()
+                self.assertEqual(code, 2)
+                self.assertIn("differ only in capitals", text)
+                self.assertIn(extra, text)
+
+    def test_currency_that_the_files_deny(self):
+        self.migrate()
+        self.edit("Opportunity", lambda rows: [{k: v for k, v in r.items() if k != "CurrencyIsoCode"} for r in rows])
+        self.refused("Account.csv also has EUR", "--currency", "USD")
+        code, text = self.check("--currency", "USD")
+        self.assertEqual(code, 2)
+        self.assertIn("--currency says USD", text)
+        shutil.rmtree(self.out)
+        # Also in a file without a table, and when the heading is written in capitals
+        for obj in ("Account", "Contact", "Lead", "OpportunityHistory"):
+            self.edit(obj, lambda rows: [r.update(CurrencyIsoCode="USD") for r in rows] and None)
+        self.assertEqual(self.migrate("--currency", "USD")[0], 0)
+        self.assertEqual(self.check("--currency", "USD")[0], 0)
+        self.edit("Site_Visit__c", lambda rows: [{**r, "CURRENCYISOCODE": "GBP"} for r in rows])
+        self.refused("Site_Visit__c.csv also has GBP", "--currency", "USD")
+        self.assertEqual(self.check("--currency", "USD")[0], 2)
 
     def test_broken_quotes_and_encoding(self):
         path = os.path.join(self.export, "Task.csv")
@@ -347,6 +483,16 @@ class Refusals(Case):
         self.addCleanup(setattr, migrate, "postgres_sql", real)
         self.refused("disk full")
         self.assertEqual(self.sql("SELECT name FROM companies WHERE id = 1"), [("Demo Company 001",)])
+        self.assertEqual(sorted(os.listdir(self.out)), ["crm.db", "load-postgres.sql", "needs-a-person.csv"])
+
+    def test_files_that_cant_be_put_in_place(self):
+        with mock.patch("os.replace", side_effect=OSError("disk full")):
+            code, text = self.migrate()
+        self.assertEqual(code, 2)
+        self.assertIn("crm.db was saved", text)
+        self.assertNotIn("Nothing was saved", text)
+        self.assertEqual(self.migrate()[0], 0)
+        self.assertEqual(self.check()[0], 0)
 
     def test_nothing_to_check_is_not_a_pass(self):
         for name in os.listdir(self.export):
@@ -367,6 +513,21 @@ class Postgres(unittest.TestCase):
         written = {t: re.findall(r"^  ([a-z_]+) ", body, re.M) for t, body in re.findall(r"CREATE TABLE (\w+) \((.*?)\n\);", text, re.S)}
         for obj, table in migrate.TABLE_OF.items():
             self.assertEqual(written[table], ["id"] + [c[0] for c in migrate.columns(obj)])
+
+    def test_load_file_never_writes_over_a_filled_table(self):
+        """postgres/check.sh tries this for real. This test only guards the text, for people without Docker."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        run(migrate, "--out", os.path.join(folder, "out"))
+        text = Path(folder, "out", "load-postgres.sql").read_text("utf-8")
+        for line in text.splitlines():
+            if line.startswith("INSERT INTO"):
+                self.assertTrue(line.startswith("INSERT INTO load_"), line[:80])
+        self.assertNotRegex(text, r"(?m)^\s*(DELETE|UPDATE|TRUNCATE|DROP)\b|ON CONFLICT")
+        self.assertIn("IF filled AND other <> ''", text)
+        self.assertIn("setval(pg_get_serial_sequence(%1$L, %2$L), coalesce(max(id), 0) + 1, false)", text)
+        every = "ARRAY['" + "', '".join([*migrate.TABLE_OF.values(), "sf_id_map", "needs_person"]) + "']"
+        self.assertEqual(text.count(every), 2)  # once to compare, once to fill
 
 
 if __name__ == "__main__":
