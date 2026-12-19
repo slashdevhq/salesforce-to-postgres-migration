@@ -302,7 +302,7 @@ The script and the check run on SQLite and PostgreSQL. The ideas work anywhere, 
 |---|---|
 | The cost of staying, compared with building | [Custom CRM and Salesforce over three years](https://slashdev.io/playbooks/custom-crm-vs-salesforce-3-year-tco) |
 | To keep your system and add to it | [Modernizing side by side](https://slashdev.io/playbooks/side-by-side-modernizing-legacy-industry-erps) |
-| To talk it through | [Contact us](https://slashdev.io/contact) |
+| To talk it through | [Contact us](https://slashdev.io/book) |
 
 If staying on Salesforce is the better answer, we'll say so.
 
