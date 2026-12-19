@@ -381,6 +381,28 @@ class LookFirst(Case):
         self.assertEqual(total(), "0")
         self.edit("Event", lambda rows: rows[0].update(StartDateTime="2026-01-23 02:30:00", EndDateTime="2026-01-23T03:15:00.000+0000"))
         self.assertEqual(total(), "1")
+        self.assertEqual(len(self.looks()[0]), 1)
+        self.assertIn("Times without a time zone in the file: 1", self.looks()[0][0])
+
+    def test_signs_of_a_wrong_encoding(self):
+        for bad in ("caf\ufffd", "it\x92s", "a\x01b", "a\x7fb"):
+            with self.subTest(repr(bad)):
+                self.edit("Account", lambda rows: rows[0].update(Name=bad))
+                found, _ = self.looks()
+                self.assertEqual(len(found), 1)
+                self.assertIn("Account.Name (1)", found[0])
+        self.edit("Account", lambda rows: rows[0].update(Name="Caf\u00e9 \u65e5\u672c \U0001f600\ttab\r\nline\u00a0end"))
+        self.assertEqual(self.looks()[0], [])
+        self.edit("Site_Visit__c", lambda rows: rows[0].update(Result__c="\ufffd"))  # a file without a table
+        self.edit("Contact", lambda rows: rows[29].update(Title="\x85"))             # a deleted row
+        found, _ = self.looks()
+        self.assertIn("Texts with a control or replacement character: 2", found[0])
+
+    def test_one_archived_row_still_points_to_the_count(self):
+        self.edit("Task", lambda rows: [r for r in rows if r["IsArchived"] == "false"] + [r for r in rows if r["IsArchived"] == "true"][:1])
+        found, text = self.looks()
+        self.assertEqual(found, [])
+        self.assertIn("Task: 1 of 17 rows are archived ones. Only the count can prove that none are missing", text)
 
     def test_very_long_amounts(self):
         for amount in ("1234567890123456789012345678.25", "9" * 400, "1E99"):

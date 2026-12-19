@@ -153,9 +153,10 @@ They do share three things, so a mistake there can fool both: Python's built-in 
 **What it can't see:**
 
 - **Whether the export was complete.** It can't look inside Salesforce. Count the records per object there, for example with a [`COUNT()` query](https://trailhead.salesforce.com/content/learn/modules/database_basics_dotnet/sql_to_soql), save them like [`sample-counts.csv`](sample-counts.csv), and use `--counts`. Without it, the check says "NOT CHECKED".
-- **Old tasks and events that both sides forgot.** Salesforce archives past events and closed tasks after a year. [A normal query leaves them out](https://help.salesforce.com/s/articleView?id=000386329&type=1), and so does [Data Loader's normal "Export"](https://help.salesforce.com/s/articleView?id=000385173&type=1). The two numbers then agree while years of activities are missing. So count Task and Event [with archived and without deleted records](templates/03-switch-over-day.md#count-tasks-and-events-the-right-way). The check warns you if it sees no archived record.
+- **Old tasks and events that both sides forgot.** Salesforce archives past events and closed tasks after a year. [A normal query leaves them out](https://help.salesforce.com/s/articleView?id=000386329&type=1), and so does [Data Loader's normal "Export"](https://help.salesforce.com/s/articleView?id=000385173&type=1). The two numbers then agree while years of activities are missing. So count Task and Event [with archived and without deleted records](templates/03-switch-over-day.md#count-tasks-and-events-the-right-way). The check warns you if it sees no archived record. One is enough to silence that warning, so only the count proves that they're complete.
 - **Rows swallowed by a misplaced quote.** Both scripts would read several rows as one long note. The check warns you when a line inside a value starts with something like a Salesforce ID. It misses this if the ID isn't the first column, so use `--counts` as well.
 - **Text that was cut before the export.** It only counts the texts in all columns and files that are exactly 255, 1,000 or 32,000 characters long, so you can open them.
+- **Every encoding mistake.** The check warns you about control characters and the replacement character `�`. Other mistakes look like normal letters, such as `Ã©` instead of `é`. Open a few records with accents.
 - **Files it didn't open.** It names everything in the export folder that isn't a CSV file at the top level, such as a second zip.
 - **Files, automations, reports and permissions.** See the [list](templates/02-not-in-the-export.md).
 - **Whether the data was right to begin with.** A wrong phone number is moved faithfully.
@@ -199,7 +200,7 @@ Good to know:
 | **Owners who left** | Users are [deactivated, not deleted](https://help.salesforce.com/s/articleView?id=platform.deactivating_users.htm&type=5) | Moves them as inactive, and lists their open work |
 | **Deal history** | A new entry for each change to [amount, probability, stage or close date](https://help.salesforce.com/s/articleView?id=sales.opp_history.htm&type=5) | Moves every row. Two rows with the same stage aren't two visits |
 
-We found no public page that describes the exact date format inside Data Export files. The script reads the formats that Salesforce [lists for Data Loader](https://help.salesforce.com/s/articleView?id=000385167&type=1). If a time has no time zone, it's read as UTC, and the check tells you how many there were.
+We found no public page that describes the exact date format inside Data Export files. The script reads the formats that Salesforce [lists for Data Loader](https://help.salesforce.com/s/articleView?id=000385167&type=1). If a time has no time zone, it's read as UTC, and the check tells you to look at them first.
 
 **Check these by hand.** The names of the files and columns, such as `OpportunityHistory`, `OpportunityStage` and `ConvertedDate`, are the ones in Salesforce's developer reference. When we went back to confirm them on December 19, 2026, that site refused our page reader, so we give no link. Compare them with your own files. `migrate.py` stops and names any file or column it can't find.
 
@@ -298,7 +299,7 @@ The script and the check run on SQLite and PostgreSQL. The ideas work anywhere, 
 ## How we wrote and tested this
 
 - **We had no Salesforce account to test with.** The sample files are built from Salesforce's public documentation. Your real files may differ, so start with a rehearsal. If something doesn't match, [tell us](CONTRIBUTING.md).
-- **40 tests** cover the sample, repeated runs and odd input, such as damaged IDs, swallowed rows, half-finished files and two runs at once. You can run them with `python3 -m unittest discover -s tests`.
+- **42 tests** cover the sample, repeated runs and odd input, such as damaged IDs, swallowed rows, half-finished files and two runs at once. You can run them with `python3 -m unittest discover -s tests`.
 - **One test damages the new tables in 35 ways,** such as cutting a text short, shifting times or giving a false reason for a row that was left out. The check has to fail each time. The list is in [the test file](tests/test_migration.py), so add a kind of damage you worry about.
 - **PostgreSQL 16 and 18:** `sh postgres/check.sh` loads the sample with the server set to New York time, copies it back out and checks it. Then it changes and adds records the way people would, and makes sure that a second load is refused and changes nothing.
 - **The facts about Salesforce** come from its own help pages, Trailhead and agreement, opened on December 19, 2026. The names in its files [need a check by hand](#what-the-files-look-like).

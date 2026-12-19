@@ -55,6 +55,11 @@ for _obj, _text in EXPECT.items():
     PLAN[_obj] = (_table, [re.fullmatch(r"(\w+)([=#?%@>])(.+)", p).groups() for p in _parts])
 
 
+# Characters that normal text doesn't have. They show up when a file was saved or read with the wrong encoding.
+# Tabs and line breaks are fine
+STRANGE = re.compile("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f\\ufffd]")
+
+
 class CannotCheck(Exception):
     pass
 
@@ -406,7 +411,7 @@ def check(source, new, counts=None, currency=None, others=()):
             continue
         archived = sum(len(r) == len(header) and r[spot].lower() in ("true", "1") for r in rows)
         if archived:
-            print(f"  ok    {obj}: {archived} of {len(rows)} rows are archived ones")
+            print(f"  note  {obj}: {archived} of {len(rows)} rows are archived ones. Only the count can prove that none are missing")
         else:
             report.look_at(f"{obj}.csv has no archived record. If you've used Salesforce for over a year, some are probably missing")
     if others:
@@ -439,7 +444,17 @@ def check(source, new, counts=None, currency=None, others=()):
           + (". Open them. They may have been cut before the export" if limits else ""))
     for place, n in limits.most_common(5):
         print(f"    {n:>5}  {place}")
-    print(f"  Times without a time zone in the file: {no_zone}" + (". They were read as UTC. Compare a few with Salesforce" if no_zone else ""))
+    if no_zone:
+        report.look_at(f"Times without a time zone in the file: {no_zone}. They were read as UTC. Compare a few with Salesforce")
+    else:
+        print("  Times without a time zone in the file: 0")
+    strange = Counter(f"{obj}.{header[i] if i < len(header) else 'extra value'}" for obj, (header, rows) in source.items()
+                      for r in [header, *rows] for i, text in enumerate(r) if STRANGE.search(text))
+    if strange:
+        report.look_at(f"Texts with a control or replacement character: {sum(strange.values())}. The export may have the wrong encoding: "
+                       + ", ".join(f"{place} ({n})" for place, n in strange.most_common(3)) + " ..." * (len(strange) > 3))
+    else:
+        print("  Texts with a control or replacement character: 0")
 
     review = sum(yes_no(i["moved"]) for i in new["needs_person"])
     print("\n" + "=" * 78)
