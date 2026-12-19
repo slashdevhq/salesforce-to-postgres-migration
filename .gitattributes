@@ -1,0 +1,3 @@
+# Keep line breaks exactly as they are. One sample note has both kinds on purpose.
+*.csv -text
+*.sh text eol=lf

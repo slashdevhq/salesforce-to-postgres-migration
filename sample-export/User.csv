@@ -1,0 +1,7 @@
+"Id","Username","Name","Email","IsActive","CreatedDate","CreatedById","LastModifiedDate","LastModifiedById"
+"005000DemoA0001ACB","user1@demo.example.com","Demo Seller 1","user1@example.com","true","2025-01-06T14:00:00.000Z","005000DemoA0001ACB","2025-01-09T16:00:00.000Z","005000DemoA0001ACB"
+"005000DemoA0002ACB","user2@demo.example.com","Demo Seller 2","user2@example.com","true","2025-01-06T14:00:00.000Z","005000DemoA0001ACB","2025-01-09T16:00:00.000Z","005000DemoA0001ACB"
+"005000DemoA0003ACB","user3@demo.example.com","Demo Seller 3","user3@example.com","true","2025-01-06T14:00:00.000Z","005000DemoA0001ACB","2025-01-09T16:00:00.000Z","005000DemoA0001ACB"
+"005000DemoA0004ACB","user4@demo.example.com","Demo Seller 4","user4@example.com","false","2025-01-06T14:00:00.000Z","005000DemoA0001ACB","2025-01-09T16:00:00.000Z","005000DemoA0001ACB"
+"005000DemoA0005ACB","user5@demo.example.com","Demo Seller 5","user5@example.com","false","2025-01-06T14:00:00.000Z","005000DemoA0001ACB","2025-01-09T16:00:00.000Z","005000DemoA0001ACB"
+"005000DemoA0006ACB","user6@demo.example.com","Demo Seller 6","user6@example.com","true","2025-01-06T14:00:00.000Z","005000DemoA0001ACB","2025-01-09T16:00:00.000Z","005000DemoA0001ACB"

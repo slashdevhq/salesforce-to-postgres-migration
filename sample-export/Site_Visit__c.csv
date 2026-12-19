@@ -1,0 +1,4 @@
+"Id","Name","Account__c","Visited_On__c","Result__c"
+"a01000DemoA0001ACB","Visit 1","001000DemoA0002ACB","2026-05-01","Measured the space"
+"a01000DemoA0002ACB","Visit 2","001000DemoA0003ACB","2026-05-02","Measured the space"
+"a01000DemoA0003ACB","Visit 3","001000DemoA0004ACB","2026-05-03","Measured the space"

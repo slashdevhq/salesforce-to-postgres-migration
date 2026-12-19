@@ -1,0 +1,16 @@
+__pycache__/
+
+# Real exports contain customer data. Only the made-up demo files may be committed.
+*.csv
+*.xlsx
+*.zip
+*.db
+!sample-export/*.csv
+!sample-counts.csv
+out/
+my-*/
+load-postgres.sql
+
+.env
+.env.*
+.DS_Store
